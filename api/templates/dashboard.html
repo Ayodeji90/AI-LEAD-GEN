@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="LeadFlow AI — AI-Powered Lead Generation Dashboard for Freelancers">
+    <title>LeadFlow AI — Dashboard</title>
+    <link rel="stylesheet" href="/static/style.css?v=2">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231c1c20'/><text x='32' y='46' font-family='Georgia,serif' font-size='38' font-weight='600' fill='%23f5f5f2' text-anchor='middle'>L</text></svg>">
+</head>
+<body>
+    <!-- Header -->
+    <header class="header">
+        <div class="container header-content">
+            <a href="/" class="logo">
+                <div class="logo-icon">L</div>
+                <div>
+                    <div class="logo-text">LeadFlow</div>
+                    <div class="logo-tag">Lead Generation</div>
+                </div>
+            </a>
+            <div class="header-actions">
+                <span class="header-time" id="current-time"></span>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <!-- Stats Grid -->
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-label">Total Leads</div>
+                <div class="stat-value">{{ stats.total }}</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Drafted</div>
+                <div class="stat-value">{{ stats.get('drafted', 0) }}</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Analyzed</div>
+                <div class="stat-value">{{ stats.get('analyzed', 0) + stats.get('matched', 0) }}</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Sent</div>
+                <div class="stat-value">{{ stats.get('sent', 0) }}</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Replied</div>
+                <div class="stat-value">{{ stats.get('replied', 0) }}</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">New</div>
+                <div class="stat-value">{{ stats.get('new', 0) + stats.get('enriched', 0) }}</div>
+            </div>
+        </div>
+
+        <!-- Leads Table -->
+        <div class="section-header">
+            <div>
+                <h1 class="section-title">Recent Leads</h1>
+                <p class="section-subtitle">AI-discovered funded startups ready for outreach</p>
+            </div>
+        </div>
+
+        <!-- Filter Bar -->
+        <div class="filter-bar">
+            <div class="filter-groups">
+                <div class="filter-group">
+                    <span class="filter-group-label">Source</span>
+                    <div class="filter-pills">
+                        <a href="/?status={{ current_status }}&source=all" class="pill {% if current_source == 'all' %}active{% endif %}">All</a>
+                        {% for s in sources %}
+                        <a href="/?status={{ current_status }}&source={{ s }}" class="pill {% if current_source == s %}active{% endif %}">{{ s }}</a>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="filter-group">
+                    <span class="filter-group-label">Status</span>
+                    <div class="filter-pills">
+                        <a href="/?status=all&source={{ current_source }}" class="pill {% if current_status == 'all' %}active{% endif %}">All</a>
+                        {% for s in statuses %}
+                        <a href="/?status={{ s }}&source={{ current_source }}" class="pill {% if current_status == s %}active{% endif %}">{{ s }}</a>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+            <div class="filter-actions">
+                <input type="search" id="lead-search" class="search-input" placeholder="Search companies, industry…">
+                <a href="/api/leads/export?status={{ current_status }}&source={{ current_source }}" class="btn btn-outline" title="Download filtered leads as CSV">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <path d="m7 10 5 5 5-5"/>
+                        <path d="M12 15V3"/>
+                    </svg>
+                    CSV
+                </a>
+            </div>
+        </div>
+
+        {% if leads %}
+        <div class="leads-table-wrapper">
+            <table class="leads-table" id="leads-table">
+                <thead>
+                    <tr>
+                        <th data-sort="id" class="sortable"># <span class="sort-ind"></span></th>
+                        <th data-sort="company" class="sortable">Company <span class="sort-ind"></span></th>
+                        <th>Source</th>
+                        <th data-sort="industry" class="sortable">Industry <span class="sort-ind"></span></th>
+                        <th data-sort="funding" class="sortable">Funding <span class="sort-ind"></span></th>
+                        <th data-sort="round" class="sortable">Round <span class="sort-ind"></span></th>
+                        <th data-sort="score" class="sortable">AI Score <span class="sort-ind"></span></th>
+                        <th>Matched Projects</th>
+                        <th data-sort="status" class="sortable">Status <span class="sort-ind"></span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for lead in leads %}
+                    <tr data-status="{{ lead.status.value if lead.status else 'new' }}">
+                        <td class="muted-cell" data-cell="id">{{ lead.id }}</td>
+                        <td data-cell="company">
+                            <div class="company-name">
+                                <a href="/lead/{{ lead.id }}">{{ lead.company_name or '—' }}</a>
+                            </div>
+                            {% if lead.headquarters %}
+                            <div class="headquarters-cell">
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/>
+                                    <circle cx="12" cy="10" r="3"/>
+                                </svg>
+                                {{ lead.headquarters }}
+                            </div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <span class="source-tag">{{ lead.source or 'finsmes' }}</span>
+                        </td>
+                        <td data-cell="industry">
+                            {% if lead.industry %}
+                            <span class="industry-tag">{{ lead.industry }}</span>
+                            {% else %}
+                            <span class="muted-cell">—</span>
+                            {% endif %}
+                        </td>
+                        <td data-cell="funding">
+                            <span class="funding-amount">{{ lead.funding_amount or '—' }}</span>
+                        </td>
+                        <td class="muted-cell" data-cell="round">{{ lead.funding_round or '—' }}</td>
+                        <td data-cell="score">
+                            {% if lead.ai_opportunity_score %}
+                                {% if lead.ai_opportunity_score >= 7 %}
+                                <span class="score-badge score-high">{{ lead.ai_opportunity_score|int }}</span>
+                                {% elif lead.ai_opportunity_score >= 4 %}
+                                <span class="score-badge score-medium">{{ lead.ai_opportunity_score|int }}</span>
+                                {% else %}
+                                <span class="score-badge score-low">{{ lead.ai_opportunity_score|int }}</span>
+                                {% endif %}
+                            {% else %}
+                            <span class="muted-cell">—</span>
+                            {% endif %}
+                        </td>
+                        <td class="muted-cell" style="font-size: 0.82rem;">
+                            {{ lead.matched_projects or '—' }}
+                        </td>
+                        <td data-cell="status">
+                            <span class="status-badge status-{{ lead.status.value if lead.status else 'new' }}">
+                                {{ lead.status.value if lead.status else 'new' }}
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="leads-table-wrapper">
+            <div class="empty-state">
+                <div class="empty-state-icon">
+                    <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8"/>
+                        <path d="m21 21-4.3-4.3"/>
+                    </svg>
+                </div>
+                <h3>No leads yet</h3>
+                <p>Run the morning pipeline to discover funded startups:<br>
+                <code>python morning_pipeline.py</code></p>
+            </div>
+        </div>
+        {% endif %}
+    </main>
+
+    <footer class="footer">
+        <div class="container footer-content">
+            <span class="footer-mark">LeadFlow</span>
+            <span class="footer-note">AI lead generation · daily morning pipeline</span>
+        </div>
+    </footer>
+
+    <script>
+        // Live clock
+        function updateTime() {
+            const now = new Date();
+            document.getElementById('current-time').textContent =
+                now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) +
+                ' · ' +
+                now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+        }
+        updateTime();
+        setInterval(updateTime, 60000);
+
+        // Search filter (client-side)
+        const searchInput = document.getElementById('lead-search');
+        const rows = Array.from(document.querySelectorAll('#leads-table tbody tr'));
+
+        function applySearch() {
+            const q = (searchInput.value || '').toLowerCase().trim();
+            rows.forEach(row => {
+                row.style.display = (!q || row.textContent.toLowerCase().includes(q)) ? '' : 'none';
+            });
+        }
+        if (searchInput) {
+            searchInput.addEventListener('input', applySearch);
+        }
+
+        // Sortable columns (client-side, numeric-aware)
+        const table = document.getElementById('leads-table');
+        const tbody = table ? table.querySelector('tbody') : null;
+        let sortState = { key: null, dir: 1 };
+
+        function cellValue(row, key) {
+            const el = row.querySelector(`[data-cell="${key}"]`);
+            return el ? (el.textContent || '').trim() : '';
+        }
+
+        function compare(a, b, key, dir) {
+            const va = cellValue(a, key);
+            const vb = cellValue(b, key);
+            let na = parseFloat(String(va).replace(/[^0-9.\-]/g, ''));
+            let nb = parseFloat(String(vb).replace(/[^0-9.\-]/g, ''));
+            let cmp;
+            if (!isNaN(na) && !isNaN(nb) && key !== 'id') {
+                cmp = na - nb;
+            } else {
+                cmp = String(va).localeCompare(String(vb), undefined, { numeric: true });
+            }
+            return cmp * dir;
+        }
+
+        document.querySelectorAll('th.sortable').forEach(th => {
+            th.addEventListener('click', () => {
+                const key = th.dataset.sort;
+                if (sortState.key === key) {
+                    sortState.dir *= -1;
+                } else {
+                    sortState = { key, dir: 1 };
+                }
+                document.querySelectorAll('th.sortable .sort-ind').forEach(s => s.textContent = '');
+                th.querySelector('.sort-ind').textContent = sortState.dir === 1 ? '▲' : '▼';
+                if (tbody) {
+                    const sorted = rows
+                        .filter(r => r.style.display !== 'none')
+                        .sort((a, b) => compare(a, b, key, sortState.dir));
+                    sorted.forEach(r => tbody.appendChild(r));
+                }
+            });
+        });
+    </script>
+</body>
+</html>

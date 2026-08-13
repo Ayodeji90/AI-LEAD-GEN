@@ -1,0 +1,151 @@
+# ============================================
+# Your Portfolio & Skills Configuration
+# ============================================
+# Customize this with your actual projects and skills.
+# The AI uses this to match opportunities and craft personalized outreach.
+
+profile:
+  name: "Solaja Ayodeji"
+  title: "AI/ML Engineer & Backend Developer"
+  tagline: "I build AI-powered products that solve real business problems."
+  email: "your_email@example.com"
+  linkedin: "https://linkedin.com/in/your-profile"
+  github: "https://github.com/your-profile"
+  website: "https://your-portfolio.com"
+
+skills:
+  primary:
+    - Python
+    - FastAPI
+    - LangChain
+    - RAG (Retrieval-Augmented Generation)
+    - LLM Integration (OpenAI, Gemini, Claude)
+    - AI Agents
+    - NLP / Text Processing
+    - Computer Vision
+
+  secondary:
+    - Docker
+    - PostgreSQL
+    - MongoDB
+    - Redis
+    - WebSockets
+    - REST API Design
+    - Playwright / Web Automation
+    - Data Pipelines
+
+  cloud:
+    - Google Cloud Platform
+    - AWS (Lambda, S3)
+    - Render
+    - Railway
+
+projects:
+  - name: "AI Medical Chatbot"
+    description: "An intelligent medical assistant chatbot that uses RAG to answer health-related questions grounded in verified medical literature."
+    technologies:
+      - Python
+      - FastAPI
+      - LangChain
+      - OpenAI
+      - Pinecone
+      - RAG
+    industries:
+      - Healthcare
+      - MedTech
+    capabilities:
+      - Medical Q&A
+      - Document retrieval
+      - LLM-powered responses
+      - Multilingual support
+
+  - name: "HornAI"
+    description: "A multilingual AI assistant optimized for African languages, featuring real-time voice interaction and text-based chat powered by LLMs."
+    technologies:
+      - Python
+      - FastAPI
+      - OpenAI Whisper
+      - GPT-4
+      - WebSockets
+      - React
+    industries:
+      - EdTech
+      - Language Technology
+      - Accessibility
+    capabilities:
+      - Multilingual NLP
+      - Voice-to-text
+      - Real-time chat
+      - African language support
+
+  - name: "Smart Reader Assistant"
+    description: "An OCR-powered document reader that extracts text from images and documents, with text-to-speech output for accessibility."
+    technologies:
+      - Python
+      - FastAPI
+      - OCR
+      - TTS
+      - Cloud Deployment
+    industries:
+      - EdTech
+      - Accessibility
+      - Document Management
+    capabilities:
+      - OCR / Text extraction
+      - Text-to-speech
+      - Document processing
+      - Cloud-native deployment
+
+  - name: "LeadFlow AI"
+    description: "An AI-powered lead generation and personalized outreach system for freelancers. Scrapes funding news, enriches company data, detects AI opportunities, and generates personalized emails."
+    technologies:
+      - Python
+      - FastAPI
+      - Playwright
+      - Gemini
+      - LangChain
+      - SQLite
+      - Google Sheets API
+    industries:
+      - SaaS
+      - Sales Automation
+      - AI Tools
+    capabilities:
+      - Web scraping & automation
+      - AI-powered data extraction
+      - Lead enrichment
+      - Personalized outreach generation
+
+  - name: "ANPR System"
+    description: "Automatic Number Plate Recognition system using ESP32-CAM with computer vision for vehicle identification and access control."
+    technologies:
+      - Python
+      - Flask
+      - OpenCV
+      - ESP32-CAM
+      - Computer Vision
+    industries:
+      - Security
+      - IoT
+      - Smart Cities
+    capabilities:
+      - Computer vision
+      - Edge computing
+      - IoT integration
+      - Real-time image processing
+
+value_propositions:
+  - "End-to-end AI product development: from prototype to production"
+  - "RAG systems that ground AI responses in your actual data"
+  - "Multilingual AI solutions for global markets"
+  - "AI automation that replaces manual workflows"
+  - "Full-stack AI: frontend, backend, ML pipeline, deployment"
+
+outreach_style:
+  tone: "Professional but warm, technically credible, solution-oriented"
+  approach: "Lead with their business problem, show relevant experience, suggest a specific AI opportunity"
+  avoid:
+    - "Generic 'Dear Sir' openings"
+    - "Listing services without context"
+    - "Overly salesy language"
+    - "Making claims without evidence"
