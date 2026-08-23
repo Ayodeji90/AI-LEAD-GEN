@@ -4,6 +4,8 @@ Uses Playwright to browse FinSMEs and extract funding article data.
 Respects robots.txt crawl delay and handles transient Cloudflare challenges.
 """
 import asyncio
+import shutil
+from pathlib import Path
 from typing import Optional, Callable
 
 from bs4 import BeautifulSoup
@@ -37,10 +39,14 @@ CHALLENGE_MARKERS = ("cf-chl-", "challenge-running", "cf-browser-verification", 
 class FinSMEsScraper:
     """Scrapes FinSMEs for recent startup funding announcements."""
 
-    def __init__(self):
+    def __init__(self, headless: Optional[bool] = None):
         self.base_url = settings.FINSMES_BASE_URL
         self.crawl_delay = settings.CRAWL_DELAY
         self.max_pages = settings.SCRAPE_PAGES
+        # Default from settings; callers (e.g. the offline remote.co scrape)
+        # can force a visible window, which passes Cloudflare challenges far
+        # more reliably than headless.
+        self.headless = settings.SCRAPER_HEADLESS if headless is None else headless
         self.browser: Optional[Browser] = None
         self.page: Optional[Page] = None
 
@@ -48,24 +54,56 @@ class FinSMEsScraper:
         """Launch browser on context entry."""
         self.pw = await async_playwright().start()
         launch_kwargs = {
-            "headless": True,
-            "args": ["--no-sandbox", "--disable-dev-shm-usage"],
+            "headless": self.headless,
+            "args": [
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                # Removes Playwright's automation flag at the Chromium level
+                # (navigator.webdriver etc.), which strict CDN bot checks use
+                # to distinguish automated browsers.
+                "--disable-blink-features=AutomationControlled",
+            ],
         }
+        # Prefer a real system Chrome when one is installed: Playwright's
+        # headless Chromium is easily fingerprinted and gets stuck on
+        # Cloudflare challenges, while real Chrome passes them. Falls back to
+        # Playwright's bundled Chromium when no system Chrome is available.
+        use_real_chrome = bool(
+            shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+        )
+        if use_real_chrome:
+            launch_kwargs["channel"] = "chrome"
         self.browser = await self.pw.chromium.launch(**launch_kwargs)
+
+        context_kwargs = {}
+        # Only force a UA when using Playwright's bundled Chromium. Real Chrome
+        # sends its own consistent UA string + client hints; overriding them
+        # with a stale version (Chrome/120 vs the actual ~150) makes the
+        # fingerprint internally inconsistent, which strict CDN bot checks
+        # flag as automation and answer with a hard challenge.
+        if not use_real_chrome:
+            context_kwargs["user_agent"] = (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            )
 
         # Route traffic through a proxy when PROXY_URL is set. This is how we
         # reach sites whose CDN geo-blocks our egress IP (e.g. remote.co/Akamai
         # blocking Nigerian IPs) — point it at a US/EU proxy or a VPN endpoint.
-        context_kwargs = {
-            "user_agent": (
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-            )
-        }
         if settings.PROXY_URL:
             logger.info(f"  Using proxy: {settings.PROXY_URL}")
             context_kwargs["proxy"] = {"server": settings.PROXY_URL}
         self.page = await self.browser.new_page(**context_kwargs)
+
+        # Conceal Playwright automation signals that fingerprinting scripts use
+        # to flag automated browsers (navigator.webdriver is the main one).
+        await self.page.context.add_init_script(
+            """
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+            window.chrome = window.chrome || { runtime: {} };
+            """
+        )
         return self
 
     async def __aexit__(self, *args):
@@ -91,35 +129,85 @@ class FinSMEsScraper:
         except Exception:
             return False
 
-    async def _load_with_challenge_retry(self, url: str, wait_ms: int = 3000) -> bool:
+    async def _load_with_challenge_retry(self, url: str, wait_ms: int = 3000,
+                                         wait_selector: Optional[str] = None) -> bool:
         """
         Navigate to a URL, waiting out transient Cloudflare challenges.
         Returns True if the page loaded real content (challenge resolved or never appeared).
+
+        ``wait_selector`` — when provided, wait for this CSS selector to appear
+        instead of the fixed ``wait_ms`` (covers client-side rendered listings
+        whose cards only exist after JS hydration).
         """
         for attempt in range(1, 4):
             try:
+                # Cookie strategy: keep cookies on the FIRST attempt so a
+                # solved challenge's cf_clearance cookie carries over to the
+                # next page (otherwise every page re-challenges). On RETRIES,
+                # clear cookies — bot-management cookies (__cf_bm) from a stuck
+                # session taint it and force a hard challenge, and a fresh
+                # session is what passes. (Verified on FinSMEs: fresh sessions
+                # load article pages fine.)
+                if attempt > 1:
+                    try:
+                        await self.page.context.clear_cookies()
+                    except Exception:
+                        pass
                 await self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
-                await self.page.wait_for_timeout(wait_ms)
+                await self.page.wait_for_timeout(500)  # quick settle
             except Exception as e:
                 logger.error(f"  Failed to load {url}: {e}")
                 return False
 
-            if not await self._is_challenge_page(self.page):
+            if await self._is_challenge_page(self.page):
+                logger.info(
+                    f"  Challenge detected on {url} (attempt {attempt}/3), waiting for it to resolve..."
+                )
+                # Give the challenge up to ~60s to auto-solve. Managed
+                # challenges in headed real Chrome typically resolve within a
+                # few seconds; the loop exits as soon as the page clears.
+                resolved = False
+                for _ in range(30):
+                    await self.page.wait_for_timeout(2000)
+                    if not await self._is_challenge_page(self.page):
+                        await self.page.wait_for_timeout(1000)  # let content settle
+                        resolved = True
+                        break
+                if resolved:
+                    if wait_selector:
+                        try:
+                            await self.page.wait_for_selector(wait_selector, timeout=15000)
+                            await self.page.wait_for_timeout(500)
+                        except Exception:
+                            await self.page.wait_for_timeout(wait_ms)
+                    else:
+                        await self.page.wait_for_timeout(wait_ms)
+                    return True
+                if attempt < 3:
+                    await self.page.reload(wait_until="domcontentloaded")
+                    continue
+            else:
+                if wait_selector:
+                    try:
+                        await self.page.wait_for_selector(wait_selector, timeout=15000)
+                        await self.page.wait_for_timeout(500)  # let hydration settle
+                    except Exception:
+                        await self.page.wait_for_timeout(wait_ms)
+                else:
+                    await self.page.wait_for_timeout(wait_ms)
                 return True
 
-            logger.info(
-                f"  Cloudflare challenge detected on {url} (attempt {attempt}/3), waiting for it to resolve..."
+        # Hard failure — dump the offending page so it can be inspected offline
+        # (no VPN needed) and we can see exactly what the CDN served.
+        try:
+            html = await self.page.content()
+            Path("scraper_debug_page.html").write_text(html, encoding="utf-8", errors="ignore")
+            logger.error(
+                f"  Could not bypass challenge for {url} — page saved to "
+                f"scraper_debug_page.html (title={await self.page.title()!r}, {len(html)} bytes)"
             )
-            # Give the challenge up to ~25s to auto-solve in the real browser.
-            for _ in range(12):
-                await self.page.wait_for_timeout(2000)
-                if not await self._is_challenge_page(self.page):
-                    await self.page.wait_for_timeout(1000)  # let content settle
-                    return True
-            if attempt < 3:
-                await self.page.reload(wait_until="domcontentloaded")
-
-        logger.error(f"  Could not bypass Cloudflare challenge for {url} — skipping.")
+        except Exception:
+            logger.error(f"  Could not bypass challenge for {url} — skipping.")
         return False
 
     @staticmethod

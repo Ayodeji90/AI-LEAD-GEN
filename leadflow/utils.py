@@ -3,6 +3,7 @@ LeadFlow AI — Shared Utilities
 Common helpers used across modules.
 """
 import re
+import html
 import yaml
 import logging
 from pathlib import Path
@@ -92,8 +93,9 @@ def get_portfolio_summary() -> str:
 
 def clean_text(text: str) -> str:
     """Clean scraped text: normalize whitespace, strip HTML artifacts."""
-    text = re.sub(r"\s+", " ", text).strip()
+    text = html.unescape(text or "")  # &#x2F; → /, &amp; → &, …
     text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
     return text
 
 

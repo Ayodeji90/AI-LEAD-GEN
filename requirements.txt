@@ -6,12 +6,15 @@ pydantic-settings==2.9.1
 python-dotenv==1.1.1
 
 # Scraping
-playwright==1.52.0
+# 1.52.0 cannot install Chromium on Ubuntu 26.04 (unsupported host); 1.62+ handles it
+playwright==1.62.0
 beautifulsoup4==4.13.4
 lxml==5.4.0
 
 # LLM
-google-genai==1.16.1
+# 1.16.1 rejects AQ.-prefixed API keys (403) — a Google-side key format change;
+# 2.x handles them correctly
+google-genai==2.18.0
 
 # Database
 sqlalchemy==2.0.41

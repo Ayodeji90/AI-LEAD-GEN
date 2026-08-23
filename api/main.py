@@ -23,6 +23,7 @@ from leadflow.database import (
     update_lead,
 )
 from leadflow.models import LeadStatus, OutreachStatus
+from leadflow.sources import source_keys
 
 # ── App Setup ──────────────────────────────────────────
 
@@ -105,7 +106,7 @@ async def dashboard(request: Request, status: str = None, source: str = None):
             "current_status": status or "all",
             "current_source": source or "all",
             "statuses": [s.value for s in LeadStatus],
-            "sources": ["finsmes", "remote_co"],
+            "sources": source_keys(),
         },
     )
 

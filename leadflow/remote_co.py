@@ -32,10 +32,12 @@ import json
 import re
 import sys
 import urllib.parse
+from pathlib import Path
 from typing import Optional, Callable
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
+from playwright.async_api import Page
 
 from leadflow.config import settings
 from leadflow.models import ArticleData
@@ -68,6 +70,20 @@ US_STATE_CODES = set(
     """AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS
     MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI
     WY DC""".split()
+)
+
+# Akamai bot/geo block pages (remote.co's CDN). The base scraper only knows
+# Cloudflare markers, so RemoteCoScraper adds these to detect (and retry) the
+# "Request Blocked" / "Enable JavaScript and Cookies" pages Akamai serves to
+# flagged IPs — which otherwise look like successful loads and yield 0 jobs.
+AKAMAI_BLOCK_TITLES = ("access denied", "request blocked", "are you a robot")
+AKAMAI_BLOCK_MARKERS = (
+    "request blocked",
+    "enable javascript and cookies",
+    "verify you are human",
+    "access to this page has been denied",
+    "your ip address has been flagged",
+    "checking your browser",
 )
 
 # Boilerplate/paywall text on job detail pages that must never leak into the
@@ -305,13 +321,45 @@ class RemoteCoScraper(FinSMEsScraper):
     and crawl-delay behaviour.
     """
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, headless: Optional[bool] = None):
+        super().__init__(headless=headless)
         self.base_url = settings.REMOTE_CO_BASE_URL
         self.keywords = list(settings.REMOTE_CO_KEYWORDS)
         self.pages_per_keyword = settings.REMOTE_CO_PAGES
         self.max_leads = settings.REMOTE_CO_MAX_LEADS
         self.search_path = SEARCH_PATH
+
+    @staticmethod
+    async def _is_challenge_page(page: Page) -> bool:
+        """Detect Cloudflare challenges AND Akamai block pages."""
+        if await FinSMEsScraper._is_challenge_page(page):
+            return True
+        try:
+            title = (await page.title() or "").lower()
+            if any(t in title for t in AKAMAI_BLOCK_TITLES):
+                return True
+            html = await page.content()
+            return any(m in html.lower() for m in AKAMAI_BLOCK_MARKERS)
+        except Exception:
+            return False
+
+    async def _save_debug_page(self, keyword: str) -> None:
+        """
+        Dump the current page to disk when a listing yields no jobs, so the
+        exact page Akamai served can be inspected after the VPN is off.
+        """
+        try:
+            html = await self.page.content()
+            url = self.page.url
+            title = await self.page.title()
+        except Exception as e:
+            logger.error(f"  Could not capture debug page: {e}")
+            return
+        Path("remote_co_debug_page.html").write_text(html, encoding="utf-8", errors="ignore")
+        logger.warning(
+            f"  ⚠ 0 jobs for '{keyword}' — saved page to remote_co_debug_page.html "
+            f"(url={url!r}, title={title!r}, {len(html)} bytes)"
+        )
 
     # ── URL building ──────────────────────────────────
 
@@ -339,11 +387,16 @@ class RemoteCoScraper(FinSMEsScraper):
         url = self._search_url(keyword, page_num)
         logger.info(f"  Searching Remote.co: '{keyword}' -> {url}")
 
-        if not await self._load_with_challenge_retry(url):
+        if not await self._load_with_challenge_retry(url, wait_selector="a[id^='job-name-']"):
             return []
 
         html = await self.page.content()
         jobs = parse_job_list_html(html, self.base_url)
+
+        if not jobs:
+            # Something was served that isn't the listing (block page, empty
+            # state, or a render that never happened) — save it for diagnosis.
+            await self._save_debug_page(keyword)
 
         if settings.REMOTE_CO_ONLY_WORLDWIDE:
             before = len(jobs)
@@ -361,7 +414,8 @@ class RemoteCoScraper(FinSMEsScraper):
         logger.info(f"  Reading job: {job_url}")
         await self._wait_crawl_delay()
 
-        if not await self._load_with_challenge_retry(job_url, wait_ms=2000):
+        if not await self._load_with_challenge_retry(job_url, wait_ms=2000,
+                                                     wait_selector="#detail-list-wrapper"):
             return None
 
         html = await self.page.content()

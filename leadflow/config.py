@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     MAX_LEADS_PER_RUN: int = 50
     FINSMES_BASE_URL: str = "https://www.finsmes.com"
 
+    # Run the browser headless (True) or with a visible window (False).
+    # Headed mode with real Chrome passes Cloudflare's managed challenges
+    # much more reliably: datacenter/VPN IPs get hard challenges that never
+    # auto-solve in headless Chrome. Set SCRAPER_HEADLESS=false in .env when
+    # scraping from a machine with a display (e.g. the remote.co VPN run).
+    SCRAPER_HEADLESS: bool = True
+
     # Optional HTTP(S) proxy for all Playwright scraping, e.g.
     # PROXY_URL=http://user:pass@us-proxy.example.com:8080
     # Needed when the target site's CDN is unreachable from your network
@@ -65,6 +72,11 @@ class Settings(BaseSettings):
     REMOTE_CO_PAGES: int = 1
     # Max Remote.co leads captured per run (each consumes Gemini quota).
     REMOTE_CO_MAX_LEADS: int = 10
+    # Max items per run for the plain-HTTP feed sources (RemoteOK, Remotive,
+    # HN Who's Hiring, Working Nomads). Each lead consumes Gemini quota.
+    FEED_MAX_ITEMS_PER_SOURCE: int = 10
+    # Max items per run for the RSS funding-news feeds (TechCrunch, etc.).
+    RSS_MAX_ITEMS_PER_SOURCE: int = 15
     # Only keep postings tagged remote/worldwide when the site exposes a
     # location tag; postings with an unknown location are kept anyway.
     REMOTE_CO_ONLY_WORLDWIDE: bool = True

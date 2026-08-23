@@ -59,17 +59,39 @@ python morning_pipeline.py
 Options:
 ```bash
 python morning_pipeline.py                       # FinSMEs only (default)
-python morning_pipeline.py --source remote_co    # Remote.co: companies hiring AI/ML roles
-python morning_pipeline.py --source all          # Both sources in one run
+python morning_pipeline.py --source remoteok     # RemoteOK job board
+python morning_pipeline.py --source all          # Every registered source
+python morning_pipeline.py --source all --query "AI engineer"
+                                                 # Keyword feed across all sources
+python morning_pipeline.py --source techcrunch --query fintech
+                                                 # Funding news filtered by topic
 python morning_pipeline.py --pages 5             # Scrape more FinSMEs pages
 python morning_pipeline.py --skip-scrape         # Resume processing leads not yet drafted
 ```
 
-Remote.co leads are tagged `remote_co` in the database and dashboard, and their
-outreach emails reference the exact role they're hiring for (e.g. "I noticed
-you're hiring an AI Engineer…"). Keywords and caps are configurable:
-`REMOTE_CO_KEYWORDS`, `REMOTE_CO_PAGES`, `REMOTE_CO_MAX_LEADS`,
-`REMOTE_CO_ONLY_WORLDWIDE` (see `.env.example`).
+### Multi-source leads & keyword feeds
+
+The pipeline pulls from a pluggable registry of lead sources (`leadflow/sources.py`), split into two kinds:
+
+- **`funding`** — startup/funding news (FinSMEs, TechCrunch, EU-Startups, Tech.eu, VentureBeat, Sifted)
+- **`hiring`** — companies actively hiring AI/ML roles (RemoteOK, Remotive, HN "Who is Hiring?", Working Nomads, Remote.co)
+
+Every source is a `--source` value (or `all`). The `--query` flag is a keyword
+feed: `--query "AI engineer"` keeps only items matching all those words, so one
+command collects matching leads from every source. Job-board leads get outreach
+emails that reference the exact role they're hiring for.
+
+Feed sources (RemoteOK/Remotive/HN/RSS…) use public JSON/RSS endpoints and need
+no browser, VPN, or Cloudflare workaround — they work even from networks where
+CDNs geo-block the egress IP. Remote.co is the exception (Akamai blocks many
+Nigerian IPs): use `remote_co_offline.py` with a US/EU VPN for live data, or the
+saved-snapshot path below.
+
+Remote.co keywords/caps are configurable via `REMOTE_CO_KEYWORDS`,
+`REMOTE_CO_PAGES`, `REMOTE_CO_MAX_LEADS`, `REMOTE_CO_ONLY_WORLDWIDE`; feed caps
+via `FEED_MAX_ITEMS_PER_SOURCE` and `RSS_MAX_ITEMS_PER_SOURCE` (see `.env.example`).
+Adding a new source = one registry entry in `leadflow/sources.py` + one fetch
+function in `leadflow/feeds.py`.
 
 **How the Remote.co scraper works** (verified against real site snapshots):
 
@@ -102,7 +124,7 @@ uvicorn api.main:app --reload
 Visit `http://localhost:8000` to see your leads.
 
 Dashboard features:
-- **Source filter pills** — filter by lead source (`finsmes` / `remote_co`)
+- **Source filter pills** — filter by any lead source (FinSMEs, RemoteOK, Remotive, HN, TechCrunch, …)
 - **Status filter pills** — click any pipeline status to filter the table
 - **Search** — instant client-side search across companies/industries
 - **Sortable columns** — click any table header to sort (numeric-aware)
@@ -117,6 +139,8 @@ AI-LEAD-GEN/
 │   ├── config.py       # Settings & env vars
 │   ├── models.py       # Database models & schemas
 │   ├── database.py     # SQLite operations
+│   ├── sources.py      # Lead source registry + dispatcher
+│   ├── feeds.py        # JSON/RSS feed scrapers (RemoteOK, Remotive, HN, RSS…)
 │   ├── scraper.py      # FinSMEs Playwright scraper
 │   ├── remote_co.py    # Remote.co Playwright scraper
 │   ├── extractor.py    # LLM data extraction

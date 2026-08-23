@@ -16,10 +16,18 @@ Run this every morning to automatically:
 
 Usage:
     python morning_pipeline.py                          # FinSMEs pipeline (default)
-    python morning_pipeline.py --source remote_co       # Remote.co hiring companies
-    python morning_pipeline.py --source all             # Both sources
-    python morning_pipeline.py --pages 2                # Custom page count
+    python morning_pipeline.py --source remoteok        # RemoteOK job board
+    python morning_pipeline.py --source all             # Every registered source
+    python morning_pipeline.py --source all --query "AI engineer"
+                                                        # Keyword feed across all sources
+    python morning_pipeline.py --source techcrunch --query fintech
+                                                        # Funding news filtered by topic
+    python morning_pipeline.py --pages 2                # Custom page count (FinSMEs)
     python morning_pipeline.py --skip-scrape            # Re-process existing leads
+
+Sources: finsmes, remote_co, remoteok, remotive, hn_hiring, working_nomads,
+         techcrunch, eu_startups, tech_eu, venturebeat, sifted,
+         'feeds' (all except the browser-based sources), or 'all'.
 """
 import asyncio
 import sys
@@ -43,8 +51,14 @@ from leadflow.database import (
     has_any_leads,
 )
 from leadflow.models import LeadStatus, PipelineResult
-from leadflow.scraper import FinSMEsScraper
-from leadflow.remote_co import RemoteCoScraper
+from leadflow.sources import (
+    scrape_source,
+    scrape_all_sources,
+    source_choices,
+    source_kind,
+    source_label,
+    hiring_sources,
+)
 from leadflow.extractor import extract_lead_data, extract_job_lead
 from leadflow.enricher import enrich_lead
 from leadflow.analyzer import detect_opportunity
@@ -77,44 +91,37 @@ def print_banner():
     console.print(f"  [dim]Started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}[/dim]\n")
 
 
-async def step_1_scrape_finsmes(pages: int, first_run: bool) -> list[dict]:
-    """Step 1a: Scrape FinSMEs for funded startup articles."""
-    console.print("\n[bold blue]━━━ Step 1: Scraping FinSMEs ━━━[/bold blue]")
+async def step_1_scrape_source(source: str, query: str, pages: int, first_run: bool) -> list[dict]:
+    """Step 1: scrape one lead source (or all), filtered by the keyword feed."""
+    console.print(f"\n[bold blue]━━━ Step 1: Scraping {source_label(source)} ━━━[/bold blue]")
+    if query.strip():
+        console.print(f"  [dim]Keyword feed: '{query}'[/dim]")
 
-    async with FinSMEsScraper() as scraper:
-        scraper.max_pages = pages
-        if first_run:
-            console.print(f"  [dim]First pull detected. Scraping up to {pages} pages to backfill history...[/dim]")
-            results = await scraper.run()
-        else:
-            console.print(f"  [dim]Subsequent pull detected. Scraping until known leads are found (max {pages} pages)...[/dim]")
-            results = await scraper.run(stop_condition=lead_exists)
+    if source == "all":
+        results = await scrape_all_sources(
+            query=query, stop_condition=lead_exists,
+            pages=pages, first_run=first_run,
+        )
+    elif source == "feeds":
+        # The 'feeds' preset: every source except the browser-based ones
+        # (FinSMEs, Remote.co) — plain-HTTP feeds that work from any network.
+        from leadflow.sources import feed_source_keys
+        results = await scrape_all_sources(
+            query=query, stop_condition=lead_exists,
+            pages=pages, first_run=first_run,
+            keys=feed_source_keys(),
+        )
+    else:
+        results = await scrape_source(
+            source, query=query, stop_condition=lead_exists,
+            pages=pages, first_run=first_run,
+        )
 
-    # Filter out already-processed articles
-    new_results = []
     for r in results:
-        if not lead_exists(r["article"].url):
-            r["source"] = "finsmes"
-            new_results.append(r)
-        else:
+        if lead_exists(r["article"].url):
             logger.info(f"  ⊘ Skipping (already exists): {r['article'].title[:60]}...")
 
-    console.print(f"\n  [green]✓ Found {len(results)} articles, {len(new_results)} are new[/green]")
-    return new_results
-
-
-async def step_1_scrape_remote_co() -> list[dict]:
-    """Step 1b: Scrape Remote.co for companies hiring remote AI/ML roles."""
-    console.print("\n[bold blue]━━━ Step 1: Scraping Remote.co ━━━[/bold blue]")
-    console.print(
-        f"  [dim]Searching {len(settings.REMOTE_CO_KEYWORDS)} keywords "
-        f"(e.g. {', '.join(settings.REMOTE_CO_KEYWORDS[:3])}...), up to {settings.REMOTE_CO_MAX_LEADS} leads...[/dim]"
-    )
-
-    async with RemoteCoScraper() as scraper:
-        results = await scraper.run(stop_condition=lead_exists)
-
-    console.print(f"\n  [green]✓ Found {len(results)} new Remote.co job postings[/green]")
+    console.print(f"\n  [green]✓ Found {len(results)} new items[/green]")
     return results
 
 
@@ -137,9 +144,10 @@ async def step_2_extract(scraped_data: list[dict]) -> list[int]:
             article = item["article"]
             full_text = item["full_text"]
             source = item.get("source", "finsmes")
+            kind = item.get("kind", source_kind(source))
 
             try:
-                if source == "remote_co":
+                if kind == "hiring":
                     extracted = await extract_job_lead(full_text)
                 else:
                     extracted = await extract_lead_data(full_text)
@@ -362,9 +370,9 @@ async def step_6_outreach(lead_ids: list[int]) -> int:
                 if not lead or lead.status != LeadStatus.MATCHED:
                     continue
 
-                # For Remote.co leads the article_title is the role they're
+                # For job-board leads the article_title is the role they're
                 # actively hiring for — surface it as a hiring signal in the email.
-                job_title = lead.article_title if (lead.source or "") == "remote_co" else ""
+                job_title = lead.article_title if (lead.source or "") in hiring_sources() else ""
 
                 draft = await generate_outreach(
                     company_name=lead.company_name,
@@ -487,7 +495,7 @@ def print_summary(result: PipelineResult, lead_ids: list[int]):
     console.print("[dim]Review your leads and personalize the emails before sending.[/dim]\n")
 
 
-async def run_pipeline(pages: int = None, skip_scrape: bool = False, source: str = "finsmes"):
+async def run_pipeline(pages: int = None, skip_scrape: bool = False, source: str = "finsmes", query: str = ""):
     """Run the full morning pipeline for the selected lead source(s)."""
     start_time = time.time()
     result = PipelineResult()
@@ -517,12 +525,8 @@ async def run_pipeline(pages: int = None, skip_scrape: bool = False, source: str
             else:
                 target_pages = settings.SCRAPE_PAGES
 
-        # Step 1: Scrape (one or both sources)
-        scraped: list[dict] = []
-        if source in ("finsmes", "all"):
-            scraped.extend(await step_1_scrape_finsmes(target_pages, first_run=first_run))
-        if source in ("remote_co", "all"):
-            scraped.extend(await step_1_scrape_remote_co())
+        # Step 1: Scrape the selected source(s), filtered by the keyword feed
+        scraped: list[dict] = await step_1_scrape_source(source, query, target_pages, first_run)
         result.articles_found = len(scraped)
 
         if not scraped:
@@ -576,9 +580,22 @@ def main():
     )
     parser.add_argument(
         "--source",
-        choices=["finsmes", "remote_co", "all"],
+        choices=source_choices(),
         default="finsmes",
-        help="Lead source(s) to scrape: finsmes (default), remote_co, or all",
+        help=(
+            "Lead source(s) to scrape: finsmes (default), remote_co, remoteok, "
+            "remotive, hn_hiring, working_nomads, techcrunch, eu_startups, "
+            "tech_eu, venturebeat, sifted, or all"
+        ),
+    )
+    parser.add_argument(
+        "--query",
+        default="",
+        help=(
+            "Keyword feed to filter leads by, e.g. \"AI engineer\", "
+            "\"embedded systems\" or \"fintech\". Every source keeps only "
+            "items matching all tokens. Empty = everything."
+        ),
     )
 
     args = parser.parse_args()
@@ -591,7 +608,14 @@ def main():
         console.print("Copy .env.example to .env and add your Gemini API key.")
         sys.exit(1)
 
-    asyncio.run(run_pipeline(pages=args.pages, skip_scrape=args.skip_scrape, source=args.source))
+    asyncio.run(
+        run_pipeline(
+            pages=args.pages,
+            skip_scrape=args.skip_scrape,
+            source=args.source,
+            query=args.query,
+        )
+    )
 
 
 if __name__ == "__main__":
